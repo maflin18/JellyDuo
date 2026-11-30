@@ -33,7 +33,7 @@ struct PlayerView: View {
             .liquidGlassCapsule(interactive: true)
             .padding()
         }
-        .background(.black.ignoresSafeArea())
+        .background(.black, ignoresSafeAreaEdges: .all)
         .statusBarHidden(true)
         .onAppear {
             startPlayback()
