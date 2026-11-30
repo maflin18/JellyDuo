@@ -236,3 +236,18 @@ enum FolderSortOrder: String, CaseIterable, Identifiable {
         self == .nameAsc ? "Ascending" : "Descending"
     }
 }
+
+struct PlaybackInfoResponse: Decodable, Sendable {
+    let MediaSources: [PlaybackMediaSource]?
+    let PlaySessionId: String?
+}
+
+struct PlaybackMediaSource: Decodable, Sendable {
+    let Id: String?
+    let Container: String?
+    let SupportsDirectPlay: Bool?
+    let SupportsDirectStream: Bool?
+    let SupportsTranscoding: Bool?
+    let DirectStreamUrl: String?
+    let TranscodingUrl: String?
+}

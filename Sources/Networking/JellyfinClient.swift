@@ -487,12 +487,104 @@ final class JellyfinClient {
         return landscapeImageURL(for: item, maxWidth: maxWidth)
     }
 
-    func streamURL(for item: MediaItem, mediaSourceId: String? = nil, preferHLS: Bool = true) -> URL? {
+    var playbackHeaders: [String: String] {
+        let auth = authHeader(includeToken: true)
+        return [
+            "Authorization": auth,
+            "X-Emby-Authorization": auth,
+            "User-Agent": "JellyDuo/3.2 (iPhone Duo)"
+        ]
+    }
+
+    func directPlayURL(for item: MediaItem, mediaSourceId: String? = nil, container: String? = nil) -> URL? {
         let sourceId = mediaSourceId ?? item.MediaSources?.first?.Id ?? item.Id
-        if preferHLS {
-            return URL(string: "\(serverURLString)/Videos/\(item.Id)/master.m3u8?MediaSourceId=\(sourceId)&DeviceId=\(deviceId)&api_key=\(accessToken)&VideoCodec=hevc,h264&AudioCodec=aac,ac3,eac3&MaxStreamingBitrate=40000000&TranscodingMaxAudioChannels=6&SegmentContainer=mp4")
-        } else {
-            return URL(string: "\(serverURLString)/Videos/\(item.Id)/stream?static=true&MediaSourceId=\(sourceId)&DeviceId=\(deviceId)&api_key=\(accessToken)")
+        let rawExt = (container ?? item.MediaSources?.first?.Container ?? "mp4")
+            .split(separator: ",")
+            .first
+            .map(String.init)?
+            .lowercased() ?? "mp4"
+        let ext = ["mp4", "mov", "m4v"].contains(rawExt) ? rawExt : "mp4"
+        return URL(string: "\(serverURLString)/Videos/\(item.Id)/stream.\(ext)?static=true&MediaSourceId=\(sourceId)&DeviceId=\(deviceId)&api_key=\(accessToken)")
+    }
+
+    func requestPlaybackURLs(for item: MediaItem, mediaSourceId: String? = nil) async -> (primary: URL?, fallback: URL?) {
+        let nativeContainers: Set<String> = ["mp4", "mov", "m4v"]
+        let knownContainer = item.MediaSources?.first?.Container?.lowercased() ?? ""
+        let directURL = directPlayURL(for: item, mediaSourceId: mediaSourceId, container: knownContainer)
+
+        // Ask Jellyfin PlaybackInfo for server-approved DirectStream / HLS Transcoding URLs with a valid PlaySessionId
+        var hlsFallback: URL? = nil
+        if var req = try? makeRequest(
+            path: "/Items/\(item.Id)/PlaybackInfo",
+            queryItems: [
+                URLQueryItem(name: "UserId", value: userId),
+                URLQueryItem(name: "AutoOpenLiveStream", value: "true")
+            ],
+            method: "POST"
+        ) {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let profile: [String: Any] = [
+                "UserId": userId,
+                "MediaSourceId": mediaSourceId ?? item.MediaSources?.first?.Id ?? item.Id,
+                "MaxStreamingBitrate": 80_000_000,
+                "AutoOpenLiveStream": true,
+                "DeviceProfile": [
+                    "Name": "JellyDuo iOS",
+                    "MaxStreamingBitrate": 80_000_000,
+                    "DirectPlayProfiles": [
+                        ["Container": "mp4,m4v,mov", "Type": "Video", "VideoCodec": "h264,hevc,h265", "AudioCodec": "aac,mp3,alac,flac,ac3,eac3"]
+                    ],
+                    "TranscodingProfiles": [
+                        [
+                            "Container": "mp4",
+                            "Type": "Video",
+                            "VideoCodec": "h264,hevc",
+                            "AudioCodec": "aac",
+                            "Protocol": "hls",
+                            "EstimateContentLength": false,
+                            "EnableMpegtsM2TsMode": false,
+                            "TranscodeSeekInfo": "Auto",
+                            "CopyTimestamps": false,
+                            "Context": "Streaming",
+                            "MaxAudioChannels": "6",
+                            "MinSegments": 1,
+                            "SegmentLength": 6
+                        ]
+                    ]
+                ]
+            ]
+            req.httpBody = try? JSONSerialization.data(withJSONObject: profile)
+
+            if let (data, resp) = try? await session.data(for: req),
+               let http = resp as? HTTPURLResponse,
+               (200...299).contains(http.statusCode),
+               let info = try? JSONDecoder().decode(PlaybackInfoResponse.self, from: data) {
+                let matchedSource = info.MediaSources?.first(where: { mediaSourceId == nil || $0.Id == mediaSourceId }) ?? info.MediaSources?.first
+                let srcContainer = (matchedSource?.Container ?? "").lowercased()
+                let isNative = srcContainer.split(separator: ",").contains { nativeContainers.contains(String($0)) }
+
+                if let transcodePath = matchedSource?.TranscodingUrl, !transcodePath.isEmpty {
+                    let full = transcodePath.hasPrefix("http") ? transcodePath : (serverURLString + transcodePath)
+                    hlsFallback = URL(string: full)
+                } else if let playSession = info.PlaySessionId {
+                    let sid = matchedSource?.Id ?? mediaSourceId ?? item.Id
+                    hlsFallback = URL(string: "\(serverURLString)/Videos/\(item.Id)/master.m3u8?MediaSourceId=\(sid)&DeviceId=\(deviceId)&PlaySessionId=\(playSession)&api_key=\(accessToken)&VideoCodec=h264,hevc&AudioCodec=aac&SegmentContainer=mp4")
+                }
+
+                if let directPath = matchedSource?.DirectStreamUrl, !directPath.isEmpty, isNative {
+                    let full = directPath.hasPrefix("http") ? directPath : (serverURLString + directPath)
+                    return (URL(string: full), hlsFallback)
+                }
+                if isNative {
+                    return (directPlayURL(for: item, mediaSourceId: matchedSource?.Id ?? mediaSourceId, container: srcContainer), hlsFallback)
+                }
+                if let hls = hlsFallback {
+                    return (hls, directURL)
+                }
+            }
         }
+
+        // Fast fallback if PlaybackInfo didn't respond: direct play MP4/MOV first
+        return (directURL, hlsFallback)
     }
 }
