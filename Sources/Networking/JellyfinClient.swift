@@ -97,7 +97,10 @@ final class JellyfinClient {
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.setValue(authHeader(includeToken: includeToken), forHTTPHeaderField: "X-Emby-Authorization")
+        let headerValue = authHeader(includeToken: includeToken)
+        request.setValue(headerValue, forHTTPHeaderField: "Authorization")
+        request.setValue(headerValue, forHTTPHeaderField: "X-Emby-Authorization")
+        request.setValue("JellyDuo/1.0 (iPhone Duo)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         return request
     }
@@ -111,11 +114,20 @@ final class JellyfinClient {
         request.httpBody = try JSONEncoder().encode(AuthRequest(Username: username, Pw: password))
 
         let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw NSError(domain: "JellyDuo", code: 401, userInfo: [NSLocalizedDescriptionKey: "Sign-in failed. Check your server URL, username, and password."])
+        guard let http = response as? HTTPURLResponse else {
+            throw NSError(domain: "JellyDuo", code: -1, userInfo: [NSLocalizedDescriptionKey: "No HTTP response from server."])
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let bodySnippet = String(data: data.prefix(180), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let detail = bodySnippet.isEmpty ? "HTTP \(http.statusCode)" : "HTTP \(http.statusCode): \(bodySnippet)"
+            throw NSError(domain: "JellyDuo", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Sign-in failed (\(detail))."])
         }
 
         let auth = try JSONDecoder().decode(AuthResponse.self, from: data)
+        saveAuthSession(base: base, auth: auth)
+    }
+
+    private func saveAuthSession(base: String, auth: AuthResponse) {
         self.userId = auth.User.Id
         self.username = auth.User.Name
         self.accessToken = auth.AccessToken
@@ -125,6 +137,45 @@ final class JellyfinClient {
         KeychainHelper.save(auth.User.Id, account: "userId")
         KeychainHelper.save(auth.AccessToken, account: "accessToken")
         KeychainHelper.save(auth.User.Name, account: "username")
+    }
+
+    func initiateQuickConnect(serverURL: String) async throws -> QuickConnectResult {
+        let base = normalizedBaseURL(serverURL)
+        self.serverURLString = base
+        let request = try makeRequest(path: "/QuickConnect/Initiate", method: "POST", includeToken: false)
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            throw NSError(domain: "JellyDuo", code: code, userInfo: [NSLocalizedDescriptionKey: "Quick Connect unavailable (HTTP \(code)). Make sure Quick Connect is enabled in Jellyfin Dashboard -> General."])
+        }
+        return try JSONDecoder().decode(QuickConnectResult.self, from: data)
+    }
+
+    func checkQuickConnect(secret: String) async throws -> Bool {
+        let request = try makeRequest(
+            path: "/QuickConnect/Connect",
+            queryItems: [URLQueryItem(name: "secret", value: secret)],
+            method: "GET",
+            includeToken: false
+        )
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            return false
+        }
+        let status = try JSONDecoder().decode(QuickConnectResult.self, from: data)
+        if status.Authenticated == true {
+            var authReq = try makeRequest(path: "/Users/AuthenticateWithQuickConnect", method: "POST", includeToken: false)
+            authReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            authReq.httpBody = try JSONEncoder().encode(QuickConnectAuthRequest(Secret: secret))
+            let (authData, authResp) = try await session.data(for: authReq)
+            guard let authHttp = authResp as? HTTPURLResponse, (200...299).contains(authHttp.statusCode) else {
+                return false
+            }
+            let auth = try JSONDecoder().decode(AuthResponse.self, from: authData)
+            saveAuthSession(base: serverURLString, auth: auth)
+            return true
+        }
+        return false
     }
 
     func loadBoard() async {

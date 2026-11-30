@@ -173,3 +173,13 @@ enum DiscoverSort: String, CaseIterable, Identifiable {
         self == .sortName ? "Ascending" : "Descending"
     }
 }
+
+struct QuickConnectResult: Decodable, Sendable {
+    let Secret: String
+    let Code: String
+    let Authenticated: Bool?
+}
+
+struct QuickConnectAuthRequest: Encodable {
+    let Secret: String
+}
