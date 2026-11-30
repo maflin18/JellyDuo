@@ -24,7 +24,7 @@ struct ItemsResponse: Decodable, Sendable {
 struct MediaItem: Decodable, Identifiable, Hashable, Sendable {
     let Id: String
     let Name: String
-    let Type: String
+    let `Type`: String
     let Overview: String?
     let ProductionYear: Int?
     let CommunityRating: Double?
@@ -44,9 +44,9 @@ struct MediaItem: Decodable, Identifiable, Hashable, Sendable {
 
     var id: String { Id }
 
-    var isSeries: Bool { Type == "Series" }
-    var isEpisode: Bool { Type == "Episode" }
-    var isMovie: Bool { Type == "Movie" }
+    var isSeries: Bool { `Type` == "Series" }
+    var isEpisode: Bool { `Type` == "Episode" }
+    var isMovie: Bool { `Type` == "Movie" }
 
     var runtimeMinutes: Int? {
         guard let ticks = RunTimeTicks, ticks > 0 else { return nil }
@@ -87,7 +87,7 @@ struct Person: Decodable, Identifiable, Hashable, Sendable {
     let Id: String?
     let Name: String
     let Role: String?
-    let Type: String?
+    let `Type`: String?
 
     var id: String { Id ?? Name }
 }
@@ -102,7 +102,7 @@ struct MediaSource: Decodable, Identifiable, Hashable, Sendable {
     var id: String { Id }
 
     var displayLabel: String {
-        let videoStream = MediaStreams?.first(where: { $0.Type == "Video" })
+        let videoStream = MediaStreams?.first(where: { $0.`Type` == "Video" })
         let res = videoStream?.DisplayTitle ?? Container?.uppercased() ?? "Default"
         if let bitrate = Bitrate, bitrate > 0 {
             let mbps = Double(bitrate) / 1_000_000.0
@@ -113,7 +113,7 @@ struct MediaSource: Decodable, Identifiable, Hashable, Sendable {
 }
 
 struct MediaStream: Decodable, Hashable, Sendable {
-    let Type: String?
+    let `Type`: String?
     let Codec: String?
     let DisplayTitle: String?
     let Language: String?
