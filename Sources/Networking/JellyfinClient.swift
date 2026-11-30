@@ -13,7 +13,7 @@ final class JellyfinClient {
     var libraries: [LibraryView] = []
     var resumeItems: [MediaItem] = []
     var latestByLibrary: [String: [MediaItem]] = [:]
-    var featuredItem: MediaItem?
+    var featuredItems: [MediaItem] = []
     var isLoadingBoard: Bool = false
     var lastError: String?
 
@@ -63,7 +63,7 @@ final class JellyfinClient {
         libraries = []
         resumeItems = []
         latestByLibrary = [:]
-        featuredItem = nil
+        featuredItems = []
     }
 
     private func normalizedBaseURL(_ raw: String) -> String {
@@ -78,7 +78,7 @@ final class JellyfinClient {
     }
 
     private func authHeader(includeToken: Bool = true) -> String {
-        var header = "MediaBrowser Client=\"JellyDuo\", Device=\"iPhone Duo\", DeviceId=\"\(deviceId)\", Version=\"1.0.0\""
+        var header = "MediaBrowser Client=\"JellyDuo\", Device=\"iPhone Duo\", DeviceId=\"\(deviceId)\", Version=\"2.0.0\""
         if includeToken && !accessToken.isEmpty {
             header += ", Token=\"\(accessToken)\""
         }
@@ -100,7 +100,7 @@ final class JellyfinClient {
         let headerValue = authHeader(includeToken: includeToken)
         request.setValue(headerValue, forHTTPHeaderField: "Authorization")
         request.setValue(headerValue, forHTTPHeaderField: "X-Emby-Authorization")
-        request.setValue("JellyDuo/1.0 (iPhone Duo)", forHTTPHeaderField: "User-Agent")
+        request.setValue("JellyDuo/2.0 (iPhone Duo)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         return request
     }
@@ -189,22 +189,34 @@ final class JellyfinClient {
             async let resumeTask = fetchResumeItems()
             let (libs, resume) = try await (libsTask, resumeTask)
 
-            self.libraries = libs.filter { ["movies", "tvshows", "boxsets", nil].contains($0.CollectionType) }
+            // Include movies, tvshows, homevideos, mixed, boxsets, and custom folders (exclude audio/books only)
+            let excludedTypes: Set<String> = ["music", "books", "playlists"]
+            self.libraries = libs.filter { lib in
+                guard let ct = lib.CollectionType?.lowercased() else { return true }
+                return !excludedTypes.contains(ct)
+            }
             self.resumeItems = resume
 
             var latestMap: [String: [MediaItem]] = [:]
-            for lib in self.libraries.prefix(5) {
-                if let items = try? await fetchLatestItems(parentId: lib.Id, limit: 16), !items.isEmpty {
+            var heroCandidates: [MediaItem] = []
+
+            for lib in self.libraries.prefix(8) {
+                if let items = try? await fetchLatestItems(parentId: lib.Id, limit: 20), !items.isEmpty {
                     latestMap[lib.Id] = items
+                    heroCandidates.append(contentsOf: items.prefix(3))
+                } else if let fallback = try? await fetchLibraryItems(parentId: lib.Id, limit: 20), !fallback.isEmpty {
+                    latestMap[lib.Id] = fallback
+                    heroCandidates.append(contentsOf: fallback.prefix(3))
                 }
             }
             self.latestByLibrary = latestMap
 
-            if let firstResume = resume.first {
-                self.featuredItem = firstResume
-            } else if let firstLib = self.libraries.first, let firstLatest = latestMap[firstLib.Id]?.first {
-                self.featuredItem = firstLatest
-            }
+            // Build Nuvio-style hero carousel: prioritize items with artwork, falling back to resume/latest
+            let combined = resume + heroCandidates
+            var seen = Set<String>()
+            let unique = combined.filter { seen.insert($0.Id).inserted }
+            let withArt = unique.filter { $0.hasBackdropImage || $0.hasPrimaryImage || $0.hasThumbImage }
+            self.featuredItems = Array((withArt.isEmpty ? unique : withArt).prefix(5))
         } catch {
             self.lastError = error.localizedDescription
         }
@@ -230,7 +242,7 @@ final class JellyfinClient {
         return try JSONDecoder().decode(ItemsResponse.self, from: data).Items
     }
 
-    func fetchLatestItems(parentId: String, limit: Int = 16) async throws -> [MediaItem] {
+    func fetchLatestItems(parentId: String, limit: Int = 20) async throws -> [MediaItem] {
         let request = try makeRequest(
             path: "/Users/\(userId)/Items/Latest",
             queryItems: [
@@ -243,7 +255,7 @@ final class JellyfinClient {
         return try JSONDecoder().decode([MediaItem].self, from: data)
     }
 
-    func fetchCatalog(mediaType: DiscoverMediaType, sort: DiscoverSort, limit: Int = 60) async throws -> [MediaItem] {
+    func fetchCatalog(mediaType: DiscoverMediaType, sort: DiscoverSort, limit: Int = 80) async throws -> [MediaItem] {
         let request = try makeRequest(
             path: "/Users/\(userId)/Items",
             queryItems: [
@@ -265,7 +277,7 @@ final class JellyfinClient {
             queryItems: [
                 URLQueryItem(name: "Filters", value: "IsFavorite"),
                 URLQueryItem(name: "Recursive", value: "true"),
-                URLQueryItem(name: "IncludeItemTypes", value: "Movie,Series,Episode"),
+                URLQueryItem(name: "IncludeItemTypes", value: "Movie,Series,Episode,Video"),
                 URLQueryItem(name: "Fields", value: "Overview,Genres,PrimaryImageAspectRatio,MediaSources")
             ]
         )
@@ -273,15 +285,15 @@ final class JellyfinClient {
         return try JSONDecoder().decode(ItemsResponse.self, from: data).Items
     }
 
-    func fetchLibraryItems(parentId: String, limit: Int = 80) async throws -> [MediaItem] {
+    func fetchLibraryItems(parentId: String, limit: Int = 100) async throws -> [MediaItem] {
         let request = try makeRequest(
             path: "/Users/\(userId)/Items",
             queryItems: [
                 URLQueryItem(name: "ParentId", value: parentId),
                 URLQueryItem(name: "Recursive", value: "true"),
-                URLQueryItem(name: "IncludeItemTypes", value: "Movie,Series"),
-                URLQueryItem(name: "SortBy", value: "SortName"),
-                URLQueryItem(name: "SortOrder", value: "Ascending"),
+                URLQueryItem(name: "IncludeItemTypes", value: "Movie,Series,Video"),
+                URLQueryItem(name: "SortBy", value: "DateCreated,SortName"),
+                URLQueryItem(name: "SortOrder", value: "Descending"),
                 URLQueryItem(name: "Limit", value: "\(limit)"),
                 URLQueryItem(name: "Fields", value: "Overview,Genres,PrimaryImageAspectRatio,MediaSources")
             ]
@@ -331,7 +343,7 @@ final class JellyfinClient {
             queryItems: [
                 URLQueryItem(name: "SearchTerm", value: trimmed),
                 URLQueryItem(name: "Recursive", value: "true"),
-                URLQueryItem(name: "IncludeItemTypes", value: "Movie,Series,Episode"),
+                URLQueryItem(name: "IncludeItemTypes", value: "Movie,Series,Episode,Video"),
                 URLQueryItem(name: "Limit", value: "40"),
                 URLQueryItem(name: "Fields", value: "Overview,Genres,MediaSources")
             ]
@@ -361,20 +373,46 @@ final class JellyfinClient {
         _ = try? await session.data(for: request)
     }
 
-    // MARK: - Image & Stream URLs
+    // MARK: - Smart Image URLs (never 404 when Backdrop is missing)
 
-    func primaryImageURL(for item: MediaItem, maxWidth: Int = 500) -> URL? {
-        let targetId = item.isEpisode ? (item.SeriesId ?? item.Id) : item.Id
-        return URL(string: "\(serverURLString)/Items/\(targetId)/Images/Primary?fillWidth=\(maxWidth)&quality=90&api_key=\(accessToken)")
-    }
-
-    func episodeThumbURL(for item: MediaItem, maxWidth: Int = 640) -> URL? {
+    func primaryImageURL(for item: MediaItem, maxWidth: Int = 520) -> URL? {
+        if item.isEpisode, !item.hasPrimaryImage, let sid = item.SeriesId {
+            return URL(string: "\(serverURLString)/Items/\(sid)/Images/Primary?fillWidth=\(maxWidth)&quality=90&api_key=\(accessToken)")
+        }
         return URL(string: "\(serverURLString)/Items/\(item.Id)/Images/Primary?fillWidth=\(maxWidth)&quality=90&api_key=\(accessToken)")
     }
 
-    func backdropImageURL(for item: MediaItem, maxWidth: Int = 1400) -> URL? {
-        let targetId = (item.BackdropImageTags?.isEmpty == false) ? item.Id : (item.SeriesId ?? item.Id)
-        return URL(string: "\(serverURLString)/Items/\(targetId)/Images/Backdrop/0?maxWidth=\(maxWidth)&quality=85&api_key=\(accessToken)")
+    func landscapeImageURL(for item: MediaItem, maxWidth: Int = 900) -> URL? {
+        if item.hasThumbImage {
+            return URL(string: "\(serverURLString)/Items/\(item.Id)/Images/Thumb?fillWidth=\(maxWidth)&quality=88&api_key=\(accessToken)")
+        }
+        if item.BackdropImageTags?.isEmpty == false {
+            return URL(string: "\(serverURLString)/Items/\(item.Id)/Images/Backdrop/0?maxWidth=\(maxWidth)&quality=88&api_key=\(accessToken)")
+        }
+        if let parentId = item.ParentBackdropItemId, item.ParentBackdropImageTags?.isEmpty == false {
+            return URL(string: "\(serverURLString)/Items/\(parentId)/Images/Backdrop/0?maxWidth=\(maxWidth)&quality=88&api_key=\(accessToken)")
+        }
+        return URL(string: "\(serverURLString)/Items/\(item.Id)/Images/Primary?fillWidth=\(maxWidth)&quality=90&api_key=\(accessToken)")
+    }
+
+    func backdropImageURL(for item: MediaItem, maxWidth: Int = 1600) -> URL? {
+        if item.BackdropImageTags?.isEmpty == false {
+            return URL(string: "\(serverURLString)/Items/\(item.Id)/Images/Backdrop/0?maxWidth=\(maxWidth)&quality=88&api_key=\(accessToken)")
+        }
+        if let parentId = item.ParentBackdropItemId, item.ParentBackdropImageTags?.isEmpty == false {
+            return URL(string: "\(serverURLString)/Items/\(parentId)/Images/Backdrop/0?maxWidth=\(maxWidth)&quality=88&api_key=\(accessToken)")
+        }
+        if let sid = item.SeriesId {
+            return URL(string: "\(serverURLString)/Items/\(sid)/Images/Backdrop/0?maxWidth=\(maxWidth)&quality=88&api_key=\(accessToken)")
+        }
+        if item.hasPrimaryImage {
+            return URL(string: "\(serverURLString)/Items/\(item.Id)/Images/Primary?maxWidth=\(maxWidth)&quality=88&api_key=\(accessToken)")
+        }
+        return nil
+    }
+
+    func episodeThumbURL(for item: MediaItem, maxWidth: Int = 640) -> URL? {
+        return landscapeImageURL(for: item, maxWidth: maxWidth)
     }
 
     func streamURL(for item: MediaItem, mediaSourceId: String? = nil, preferHLS: Bool = true) -> URL? {

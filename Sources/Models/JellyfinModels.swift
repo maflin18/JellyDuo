@@ -38,6 +38,8 @@ struct MediaItem: Decodable, Identifiable, Hashable, Sendable {
     let ParentIndexNumber: Int?
     let ImageTags: [String: String]?
     let BackdropImageTags: [String]?
+    let ParentBackdropImageTags: [String]?
+    let ParentBackdropItemId: String?
     let UserData: UserData?
     let People: [Person]?
     let MediaSources: [MediaSource]?
@@ -47,6 +49,11 @@ struct MediaItem: Decodable, Identifiable, Hashable, Sendable {
     var isSeries: Bool { `Type` == "Series" }
     var isEpisode: Bool { `Type` == "Episode" }
     var isMovie: Bool { `Type` == "Movie" }
+    var isVideo: Bool { `Type` == "Video" || `Type` == "MusicVideo" }
+
+    var hasPrimaryImage: Bool { ImageTags?["Primary"] != nil }
+    var hasThumbImage: Bool { ImageTags?["Thumb"] != nil }
+    var hasBackdropImage: Bool { (BackdropImageTags?.isEmpty == false) || (ParentBackdropImageTags?.isEmpty == false) }
 
     var runtimeMinutes: Int? {
         guard let ticks = RunTimeTicks, ticks > 0 else { return nil }
@@ -61,6 +68,15 @@ struct MediaItem: Decodable, Identifiable, Hashable, Sendable {
             return "\(hours)h \(rem)m"
         }
         return "\(mins)m"
+    }
+
+    var remainingFormatted: String? {
+        guard let total = RunTimeTicks, let pos = UserData?.PlaybackPositionTicks, total > pos, pos > 0 else { return nil }
+        let remMins = max(1, Int((total - pos) / 600_000_000))
+        if remMins >= 60 {
+            return "\(remMins / 60)h \(remMins % 60)m left"
+        }
+        return "\(remMins)m left"
     }
 
     var progressFraction: Double {
@@ -140,15 +156,29 @@ struct PlaybackProgressPayload: Encodable {
     let PlayMethod: String
 }
 
+struct QuickConnectResult: Decodable, Sendable {
+    let Secret: String
+    let Code: String
+    let Authenticated: Bool?
+}
+
+struct QuickConnectAuthRequest: Encodable {
+    let Secret: String
+}
+
 enum DiscoverMediaType: String, CaseIterable, Identifiable {
+    case all = "Movie,Series,Video"
     case movie = "Movie"
     case series = "Series"
+    case video = "Video"
 
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .all: return "All"
         case .movie: return "Movies"
         case .series: return "Series"
+        case .video: return "Videos"
         }
     }
 }
@@ -172,14 +202,4 @@ enum DiscoverSort: String, CaseIterable, Identifiable {
     var sortOrder: String {
         self == .sortName ? "Ascending" : "Descending"
     }
-}
-
-struct QuickConnectResult: Decodable, Sendable {
-    let Secret: String
-    let Code: String
-    let Authenticated: Bool?
-}
-
-struct QuickConnectAuthRequest: Encodable {
-    let Secret: String
 }

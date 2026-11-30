@@ -5,24 +5,22 @@ struct BoardView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var playingItem: MediaItem?
-    @State private var showingSettings = false
+    @State private var selectedHeroIndex = 0
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    if let hero = client.featuredItem {
-                        heroBanner(for: hero)
+                VStack(alignment: .leading, spacing: 30) {
+                    if !client.featuredItems.isEmpty {
+                        heroCarousel
                     }
 
                     if !client.resumeItems.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Continue Watching")
-                                .font(.title3.bold())
-                                .padding(.horizontal)
+                        VStack(alignment: .leading, spacing: 14) {
+                            sectionHeader(title: "Continue Watching")
 
                             ScrollView(.horizontal, showsIndicators: false) {
-                                LazyHStack(spacing: 14) {
+                                LazyHStack(spacing: 16) {
                                     ForEach(client.resumeItems) { item in
                                         NavigationLink(value: item) {
                                             ContinueWatchingCard(item: item)
@@ -30,29 +28,27 @@ struct BoardView: View {
                                         .buttonStyle(.plain)
                                     }
                                 }
-                                .padding(.horizontal)
+                                .padding(.horizontal, horizontalPadding)
                             }
                         }
                     }
 
                     ForEach(client.libraries) { library in
                         if let items = client.latestByLibrary[library.Id], !items.isEmpty {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text("Latest in \(library.Name)")
-                                    .font(.title3.bold())
-                                    .padding(.horizontal)
+                            VStack(alignment: .leading, spacing: 14) {
+                                sectionHeader(title: library.Name)
 
                                 ScrollView(.horizontal, showsIndicators: false) {
-                                    LazyHStack(spacing: 14) {
+                                    LazyHStack(spacing: 16) {
                                         ForEach(items) { item in
                                             NavigationLink(value: item) {
                                                 PosterCard(item: item)
-                                                    .frame(width: horizontalSizeClass == .regular ? 156 : 128)
+                                                    .frame(width: posterWidth(for: item))
                                             }
                                             .buttonStyle(.plain)
                                         }
                                     }
-                                    .padding(.horizontal)
+                                    .padding(.horizontal, horizontalPadding)
                                 }
                             }
                         }
@@ -63,11 +59,11 @@ struct BoardView: View {
                             .padding(.top, 24)
                     }
                 }
-                .padding(.bottom, 32)
+                .padding(.bottom, 40)
             }
-            .background(Color(red: 0.05, green: 0.05, blue: 0.08).ignoresSafeArea())
-            .navigationTitle("Board")
-            .navigationBarTitleDisplayMode(.inline)
+            .ignoresSafeArea(edges: .top)
+            .background(Color(red: 0.04, green: 0.04, blue: 0.07).ignoresSafeArea())
+            .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -102,47 +98,106 @@ struct BoardView: View {
         }
     }
 
-    @ViewBuilder
-    private func heroBanner(for item: MediaItem) -> some View {
-        let heroHeight: CGFloat = horizontalSizeClass == .regular ? 400 : 320
+    private var horizontalPadding: CGFloat {
+        horizontalSizeClass == .regular ? 24 : 16
+    }
 
+    private func posterWidth(for item: MediaItem) -> CGFloat {
+        if item.isVideo {
+            return horizontalSizeClass == .regular ? 240 : 196
+        }
+        return horizontalSizeClass == .regular ? 162 : 126
+    }
+
+    private func sectionHeader(title: String) -> some View {
+        Text(title)
+            .font(horizontalSizeClass == .regular ? .title2.bold() : .title3.bold())
+            .padding(.horizontal, horizontalPadding)
+    }
+
+    @ViewBuilder
+    private var heroCarousel: some View {
+        let heroHeight: CGFloat = horizontalSizeClass == .regular ? 460 : 380
+
+        TabView(selection: $selectedHeroIndex) {
+            ForEach(Array(client.featuredItems.enumerated()), id: \.element.Id) { idx, item in
+                heroSlide(for: item, height: heroHeight)
+                    .tag(idx)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .automatic))
+        .frame(height: heroHeight)
+    }
+
+    @ViewBuilder
+    private func heroSlide(for item: MediaItem, height: CGFloat) -> some View {
         ZStack(alignment: .bottomLeading) {
-            AsyncImage(url: client.backdropImageURL(for: item, maxWidth: 1600)) { phase in
+            AsyncImage(url: client.backdropImageURL(for: item, maxWidth: 1800)) { phase in
                 switch phase {
                 case .success(let image):
                     image
                         .resizable()
                         .scaledToFill()
                 default:
-                    Color.white.opacity(0.06)
+                    LinearGradient(
+                        colors: [Color(red: 0.14, green: 0.11, blue: 0.24), Color(red: 0.04, green: 0.04, blue: 0.07)],
+                        startPoint: .topTrailing,
+                        endPoint: .bottomLeading
+                    )
                 }
             }
-            .frame(height: heroHeight)
+            .frame(height: height)
             .frame(maxWidth: .infinity)
             .clipped()
             .duoBackgroundExtension()
             .overlay(
                 LinearGradient(
-                    colors: [.clear, Color(red: 0.05, green: 0.05, blue: 0.08).opacity(0.65), Color(red: 0.05, green: 0.05, blue: 0.08)],
+                    colors: [
+                        Color.black.opacity(0.25),
+                        Color(red: 0.04, green: 0.04, blue: 0.07).opacity(0.45),
+                        Color(red: 0.04, green: 0.04, blue: 0.07)
+                    ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             )
 
             VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text(item.`Type`.uppercased())
+                        .font(.caption2.weight(.bold))
+                        .tracking(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.white.opacity(0.16), in: Capsule())
+
+                    if let year = item.ProductionYear {
+                        Text(String(year))
+                    }
+                    if let runtime = item.formattedRuntime {
+                        Text("• \(runtime)")
+                    }
+                    if let score = item.CommunityRating, score > 0 {
+                        Label(String(format: "%.1f", score), systemImage: "star.fill")
+                            .foregroundStyle(.yellow)
+                    }
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.white.opacity(0.85))
+
                 Text(item.SeriesName ?? item.Name)
-                    .font(horizontalSizeClass == .regular ? .largeTitle.bold() : .title.bold())
+                    .font(horizontalSizeClass == .regular ? .system(size: 36, weight: .bold) : .title.bold())
                     .lineLimit(2)
 
                 if let overview = item.Overview, !overview.isEmpty {
                     Text(overview)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.white.opacity(0.75))
                         .lineLimit(horizontalSizeClass == .regular ? 3 : 2)
                         .frame(maxWidth: 560, alignment: .leading)
                 }
 
-                // Liquid Glass floating control group (control layer only)
+                // Liquid Glass floating controls on the control layer only
                 LiquidGlassGroup(spacing: 10) {
                     HStack(spacing: 10) {
                         Button {
@@ -150,8 +205,8 @@ struct BoardView: View {
                         } label: {
                             Label(item.progressFraction > 0 ? "Resume" : "Play", systemImage: "play.fill")
                                 .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 10)
+                                .padding(.horizontal, 22)
+                                .padding(.vertical, 11)
                         }
                         .buttonStyle(.plain)
                         .liquidGlassCapsule(interactive: true)
@@ -159,8 +214,8 @@ struct BoardView: View {
                         NavigationLink(value: item) {
                             Label("Details", systemImage: "info.circle")
                                 .font(.subheadline.weight(.medium))
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 11)
                         }
                         .buttonStyle(.plain)
                         .liquidGlassCapsule(interactive: true)
@@ -168,8 +223,8 @@ struct BoardView: View {
                 }
                 .padding(.top, 4)
             }
-            .padding(.horizontal)
-            .padding(.bottom, 16)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.bottom, 34)
         }
     }
 }
