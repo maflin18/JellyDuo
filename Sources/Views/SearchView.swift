@@ -7,7 +7,9 @@ struct SearchView: View {
     @State private var query = ""
     @State private var results: [MediaItem] = []
     @State private var isSearching = false
+    @State private var playingItem: MediaItem?
     @State private var viewingPhoto: MediaItem?
+    @State private var detailItem: MediaItem?
 
     private var columns: [GridItem] {
         let minWidth: CGFloat = horizontalSizeClass == .regular ? 220 : 158
@@ -33,13 +35,12 @@ struct SearchView: View {
                 } else {
                     LazyVGrid(columns: columns, spacing: 20) {
                         ForEach(results) { item in
-                            if item.isPhoto {
-                                Button { viewingPhoto = item } label: { LandscapeMediaCard(item: item) }
-                                    .buttonStyle(.plain)
-                            } else {
-                                NavigationLink(value: item) { LandscapeMediaCard(item: item) }
-                                    .buttonStyle(.plain)
-                            }
+                            MediaItemTile(
+                                item: item,
+                                onPlay: { playingItem = $0 },
+                                onViewPhoto: { viewingPhoto = $0 },
+                                onShowDetails: { detailItem = $0 }
+                            )
                         }
                     }
                     .padding(.horizontal, horizontalSizeClass == .regular ? 24 : 16)
@@ -52,6 +53,12 @@ struct SearchView: View {
             .searchable(text: $query, prompt: "Months, videos, collections...")
             .navigationDestination(for: MediaItem.self) { item in
                 if item.isFolderItem { FolderBrowserView(folder: item) } else { ItemDetailView(item: item) }
+            }
+            .navigationDestination(item: $detailItem) { item in
+                ItemDetailView(item: item)
+            }
+            .fullScreenCover(item: $playingItem) { item in
+                PlayerView(item: item)
             }
             .fullScreenCover(item: $viewingPhoto) { photo in
                 PhotoViewerView(item: photo)

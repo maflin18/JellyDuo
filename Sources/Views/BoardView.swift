@@ -1,14 +1,12 @@
 import SwiftUI
 
-/// Custom Home Screen mirroring the user's Jellyfin Home Screen Sections web layout:
-/// Pure dark matte canvas, zero default hero/continue-watching clutter, and crisp
-/// 16:9 landscape rows grouped by section (e.g., 2026, 2025, 2024...) with folder drill-down.
 struct BoardView: View {
     @Environment(JellyfinClient.self) private var client
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var playingItem: MediaItem?
     @State private var viewingPhoto: MediaItem?
+    @State private var detailItem: MediaItem?
 
     private var horizontalPadding: CGFloat {
         horizontalSizeClass == .regular ? 24 : 16
@@ -46,7 +44,14 @@ struct BoardView: View {
                                 ScrollView(.horizontal, showsIndicators: false) {
                                     LazyHStack(spacing: 16) {
                                         ForEach(section.items) { item in
-                                            sectionCard(for: item)
+                                            MediaItemTile(
+                                                item: item,
+                                                onPlay: { playingItem = $0 },
+                                                onViewPhoto: { viewingPhoto = $0 },
+                                                onShowDetails: { detailItem = $0 },
+                                                onFavoriteToggled: { Task { await client.loadHome() } }
+                                            )
+                                            .frame(width: cardWidth)
                                         }
                                     }
                                     .padding(.horizontal, horizontalPadding)
@@ -73,6 +78,9 @@ struct BoardView: View {
                     ItemDetailView(item: item)
                 }
             }
+            .navigationDestination(item: $detailItem) { item in
+                ItemDetailView(item: item)
+            }
             .fullScreenCover(item: $playingItem) { item in
                 PlayerView(item: item)
             }
@@ -87,25 +95,6 @@ struct BoardView: View {
                     await client.loadHome()
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func sectionCard(for item: MediaItem) -> some View {
-        if item.isPhoto {
-            Button {
-                viewingPhoto = item
-            } label: {
-                LandscapeMediaCard(item: item)
-                    .frame(width: cardWidth)
-            }
-            .buttonStyle(.plain)
-        } else {
-            NavigationLink(value: item) {
-                LandscapeMediaCard(item: item)
-                    .frame(width: cardWidth)
-            }
-            .buttonStyle(.plain)
         }
     }
 }

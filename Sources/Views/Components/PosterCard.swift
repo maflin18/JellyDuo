@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// Clean 16:9 landscape card modeled directly after the user's custom Jellyfin web layout:
-/// crisp thumbnail, subtle top-right type badge (folder / photo / collection), optional
-/// video duration & progress bar, and clean left-aligned title below.
+/// Clean 16:9 landscape card modeled after the custom Jellyfin web layout.
 struct LandscapeMediaCard: View {
     @Environment(JellyfinClient.self) private var client
     let item: MediaItem
@@ -84,5 +82,80 @@ struct LandscapeMediaCard: View {
     }
 }
 
-/// Kept as an alias so any grid/detail references stay clean.
+/// Unified interactive tile used across Home, Folders, Favorites, Collections, and Search:
+/// - Folders & Series navigate on tap.
+/// - Photos open the full-screen photo viewer on tap.
+/// - Videos / Movies / Episodes play immediately on tap; long-press opens Details or toggles Favorite.
+struct MediaItemTile: View {
+    @Environment(JellyfinClient.self) private var client
+
+    let item: MediaItem
+    let onPlay: (MediaItem) -> Void
+    let onViewPhoto: (MediaItem) -> Void
+    let onShowDetails: (MediaItem) -> Void
+    var onFavoriteToggled: (() -> Void)? = nil
+
+    var body: some View {
+        Group {
+            if item.isFolderItem || item.isSeries {
+                NavigationLink(value: item) {
+                    LandscapeMediaCard(item: item)
+                }
+                .buttonStyle(.plain)
+            } else if item.isPhoto {
+                Button {
+                    onViewPhoto(item)
+                } label: {
+                    LandscapeMediaCard(item: item)
+                }
+                .buttonStyle(.plain)
+            } else {
+                Button {
+                    onPlay(item)
+                } label: {
+                    LandscapeMediaCard(item: item)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .contextMenu {
+            if !item.isFolderItem && !item.isPhoto && !item.isSeries {
+                Button {
+                    onPlay(item)
+                } label: {
+                    Label(item.progressFraction > 0 ? "Resume Video" : "Play Video", systemImage: "play.fill")
+                }
+
+                Button {
+                    onShowDetails(item)
+                } label: {
+                    Label("Video Details", systemImage: "info.circle")
+                }
+            } else if item.isPhoto {
+                Button {
+                    onViewPhoto(item)
+                } label: {
+                    Label("View Photo", systemImage: "photo")
+                }
+
+                Button {
+                    onShowDetails(item)
+                } label: {
+                    Label("File Details", systemImage: "info.circle")
+                }
+            }
+
+            let isFav = item.UserData?.IsFavorite == true
+            Button {
+                Task {
+                    try? await client.toggleFavorite(itemId: item.Id, currentlyFavorite: isFav)
+                    onFavoriteToggled?()
+                }
+            } label: {
+                Label(isFav ? "Remove from Favorites" : "Add to Favorites", systemImage: isFav ? "heart.slash" : "heart")
+            }
+        }
+    }
+}
+
 typealias PosterCard = LandscapeMediaCard

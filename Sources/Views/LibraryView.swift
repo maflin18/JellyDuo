@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// Recursive folder & collection grid browser (e.g. 2026 -> 05 - May 2026 -> Videos & Photos).
+/// Tapping a video plays immediately; long-pressing offers Video Details and Favorites.
 struct FolderBrowserView: View {
     @Environment(JellyfinClient.self) private var client
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -10,7 +11,9 @@ struct FolderBrowserView: View {
     @State private var items: [MediaItem] = []
     @State private var sort: FolderSortOrder = .nameAsc
     @State private var isLoading = false
+    @State private var playingItem: MediaItem?
     @State private var viewingPhoto: MediaItem?
+    @State private var detailItem: MediaItem?
 
     private var columns: [GridItem] {
         let minWidth: CGFloat = horizontalSizeClass == .regular ? 220 : 158
@@ -28,19 +31,13 @@ struct FolderBrowserView: View {
             } else {
                 LazyVGrid(columns: columns, spacing: 20) {
                     ForEach(items) { item in
-                        if item.isPhoto {
-                            Button {
-                                viewingPhoto = item
-                            } label: {
-                                LandscapeMediaCard(item: item)
-                            }
-                            .buttonStyle(.plain)
-                        } else {
-                            NavigationLink(value: item) {
-                                LandscapeMediaCard(item: item)
-                            }
-                            .buttonStyle(.plain)
-                        }
+                        MediaItemTile(
+                            item: item,
+                            onPlay: { playingItem = $0 },
+                            onViewPhoto: { viewingPhoto = $0 },
+                            onShowDetails: { detailItem = $0 },
+                            onFavoriteToggled: { Task { await loadItems() } }
+                        )
                     }
                 }
                 .padding(.horizontal, horizontalSizeClass == .regular ? 24 : 16)
@@ -69,6 +66,12 @@ struct FolderBrowserView: View {
                 }
             }
         }
+        .navigationDestination(item: $detailItem) { item in
+            ItemDetailView(item: item)
+        }
+        .fullScreenCover(item: $playingItem) { item in
+            PlayerView(item: item)
+        }
         .fullScreenCover(item: $viewingPhoto) { photo in
             PhotoViewerView(item: photo)
         }
@@ -93,7 +96,9 @@ struct FavoritesTabView: View {
 
     @State private var items: [MediaItem] = []
     @State private var isLoading = false
+    @State private var playingItem: MediaItem?
     @State private var viewingPhoto: MediaItem?
+    @State private var detailItem: MediaItem?
 
     private var columns: [GridItem] {
         let minWidth: CGFloat = horizontalSizeClass == .regular ? 220 : 158
@@ -107,18 +112,18 @@ struct FavoritesTabView: View {
                     ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 260)
                 } else if items.isEmpty {
-                    ContentUnavailableView("No Favorites Yet", systemImage: "heart", description: Text("Tap the heart on any video or folder to pin it here."))
+                    ContentUnavailableView("No Favorites Yet", systemImage: "heart", description: Text("Long-press any video or folder to add it to Favorites."))
                         .padding(.top, 80)
                 } else {
                     LazyVGrid(columns: columns, spacing: 20) {
                         ForEach(items) { item in
-                            if item.isPhoto {
-                                Button { viewingPhoto = item } label: { LandscapeMediaCard(item: item) }
-                                    .buttonStyle(.plain)
-                            } else {
-                                NavigationLink(value: item) { LandscapeMediaCard(item: item) }
-                                    .buttonStyle(.plain)
-                            }
+                            MediaItemTile(
+                                item: item,
+                                onPlay: { playingItem = $0 },
+                                onViewPhoto: { viewingPhoto = $0 },
+                                onShowDetails: { detailItem = $0 },
+                                onFavoriteToggled: { Task { await loadFavorites() } }
+                            )
                         }
                     }
                     .padding(.horizontal, horizontalSizeClass == .regular ? 24 : 16)
@@ -133,6 +138,12 @@ struct FavoritesTabView: View {
             }
             .navigationDestination(for: MediaItem.self) { item in
                 if item.isFolderItem { FolderBrowserView(folder: item) } else { ItemDetailView(item: item) }
+            }
+            .navigationDestination(item: $detailItem) { item in
+                ItemDetailView(item: item)
+            }
+            .fullScreenCover(item: $playingItem) { item in
+                PlayerView(item: item)
             }
             .fullScreenCover(item: $viewingPhoto) { photo in
                 PhotoViewerView(item: photo)
@@ -157,7 +168,9 @@ struct HomeVideosTabView: View {
     @State private var items: [MediaItem] = []
     @State private var sort: FolderSortOrder = .nameDesc
     @State private var isLoading = false
+    @State private var playingItem: MediaItem?
     @State private var viewingPhoto: MediaItem?
+    @State private var detailItem: MediaItem?
 
     private var columns: [GridItem] {
         let minWidth: CGFloat = horizontalSizeClass == .regular ? 220 : 158
@@ -201,13 +214,13 @@ struct HomeVideosTabView: View {
                     } else {
                         LazyVGrid(columns: columns, spacing: 20) {
                             ForEach(items) { item in
-                                if item.isPhoto {
-                                    Button { viewingPhoto = item } label: { LandscapeMediaCard(item: item) }
-                                        .buttonStyle(.plain)
-                                } else {
-                                    NavigationLink(value: item) { LandscapeMediaCard(item: item) }
-                                        .buttonStyle(.plain)
-                                }
+                                MediaItemTile(
+                                    item: item,
+                                    onPlay: { playingItem = $0 },
+                                    onViewPhoto: { viewingPhoto = $0 },
+                                    onShowDetails: { detailItem = $0 },
+                                    onFavoriteToggled: { Task { await loadCurrentLibrary() } }
+                                )
                             }
                         }
                         .padding(.horizontal, horizontalSizeClass == .regular ? 24 : 16)
@@ -234,6 +247,12 @@ struct HomeVideosTabView: View {
             }
             .navigationDestination(for: MediaItem.self) { item in
                 if item.isFolderItem { FolderBrowserView(folder: item) } else { ItemDetailView(item: item) }
+            }
+            .navigationDestination(item: $detailItem) { item in
+                ItemDetailView(item: item)
+            }
+            .fullScreenCover(item: $playingItem) { item in
+                PlayerView(item: item)
             }
             .fullScreenCover(item: $viewingPhoto) { photo in
                 PhotoViewerView(item: photo)
@@ -263,6 +282,9 @@ struct CollectionsTabView: View {
 
     @State private var collections: [MediaItem] = []
     @State private var isLoading = false
+    @State private var playingItem: MediaItem?
+    @State private var viewingPhoto: MediaItem?
+    @State private var detailItem: MediaItem?
 
     private var columns: [GridItem] {
         let minWidth: CGFloat = horizontalSizeClass == .regular ? 220 : 158
@@ -281,10 +303,13 @@ struct CollectionsTabView: View {
                 } else {
                     LazyVGrid(columns: columns, spacing: 20) {
                         ForEach(collections) { item in
-                            NavigationLink(value: item) {
-                                LandscapeMediaCard(item: item)
-                            }
-                            .buttonStyle(.plain)
+                            MediaItemTile(
+                                item: item,
+                                onPlay: { playingItem = $0 },
+                                onViewPhoto: { viewingPhoto = $0 },
+                                onShowDetails: { detailItem = $0 },
+                                onFavoriteToggled: { Task { await loadCollections() } }
+                            )
                         }
                     }
                     .padding(.horizontal, horizontalSizeClass == .regular ? 24 : 16)
@@ -299,6 +324,15 @@ struct CollectionsTabView: View {
             }
             .navigationDestination(for: MediaItem.self) { item in
                 if item.isFolderItem { FolderBrowserView(folder: item) } else { ItemDetailView(item: item) }
+            }
+            .navigationDestination(item: $detailItem) { item in
+                ItemDetailView(item: item)
+            }
+            .fullScreenCover(item: $playingItem) { item in
+                PlayerView(item: item)
+            }
+            .fullScreenCover(item: $viewingPhoto) { photo in
+                PhotoViewerView(item: photo)
             }
             .refreshable { await loadCollections() }
             .task { await loadCollections() }
