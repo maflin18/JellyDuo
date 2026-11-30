@@ -1,0 +1,337 @@
+import Foundation
+import Observation
+
+@Observable
+@MainActor
+final class JellyfinClient {
+    var serverURLString: String = ""
+    var userId: String = ""
+    var username: String = ""
+    var accessToken: String = ""
+    var isAuthenticated: Bool = false
+
+    var libraries: [LibraryView] = []
+    var resumeItems: [MediaItem] = []
+    var latestByLibrary: [String: [MediaItem]] = [:]
+    var featuredItem: MediaItem?
+    var isLoadingBoard: Bool = false
+    var lastError: String?
+
+    private let deviceId: String
+    private let session: URLSession
+
+    init() {
+        if let storedId = UserDefaults.standard.string(forKey: "jellyduo.deviceId") {
+            self.deviceId = storedId
+        } else {
+            let newId = UUID().uuidString
+            UserDefaults.standard.set(newId, forKey: "jellyduo.deviceId")
+            self.deviceId = newId
+        }
+
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 20
+        config.waitsForConnectivity = true
+        self.session = URLSession(configuration: config)
+
+        restoreSession()
+    }
+
+    private func restoreSession() {
+        if let url = KeychainHelper.read(account: "serverURL"),
+           let uid = KeychainHelper.read(account: "userId"),
+           let token = KeychainHelper.read(account: "accessToken"),
+           !url.isEmpty, !uid.isEmpty, !token.isEmpty {
+            self.serverURLString = url
+            self.userId = uid
+            self.accessToken = token
+            self.username = KeychainHelper.read(account: "username") ?? ""
+            self.isAuthenticated = true
+        }
+    }
+
+    func signOut() {
+        KeychainHelper.delete(account: "serverURL")
+        KeychainHelper.delete(account: "userId")
+        KeychainHelper.delete(account: "accessToken")
+        KeychainHelper.delete(account: "username")
+        serverURLString = ""
+        userId = ""
+        username = ""
+        accessToken = ""
+        isAuthenticated = false
+        libraries = []
+        resumeItems = []
+        latestByLibrary = [:]
+        featuredItem = nil
+    }
+
+    private func normalizedBaseURL(_ raw: String) -> String {
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleaned.hasPrefix("http://") && !cleaned.hasPrefix("https://") {
+            cleaned = "http://" + cleaned
+        }
+        while cleaned.hasSuffix("/") {
+            cleaned.removeLast()
+        }
+        return cleaned
+    }
+
+    private func authHeader(includeToken: Bool = true) -> String {
+        var header = "MediaBrowser Client=\"JellyDuo\", Device=\"iPhone Duo\", DeviceId=\"\(deviceId)\", Version=\"1.0.0\""
+        if includeToken && !accessToken.isEmpty {
+            header += ", Token=\"\(accessToken)\""
+        }
+        return header
+    }
+
+    private func makeRequest(path: String, queryItems: [URLQueryItem] = [], method: String = "GET", includeToken: Bool = true) throws -> URLRequest {
+        guard var components = URLComponents(string: serverURLString + path) else {
+            throw URLError(.badURL)
+        }
+        if !queryItems.isEmpty {
+            components.queryItems = queryItems
+        }
+        guard let url = components.url else {
+            throw URLError(.badURL)
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue(authHeader(includeToken: includeToken), forHTTPHeaderField: "X-Emby-Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        return request
+    }
+
+    func authenticate(serverURL: String, username: String, password: String) async throws {
+        let base = normalizedBaseURL(serverURL)
+        self.serverURLString = base
+
+        var request = try makeRequest(path: "/Users/AuthenticateByName", method: "POST", includeToken: false)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(AuthRequest(Username: username, Pw: password))
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw NSError(domain: "JellyDuo", code: 401, userInfo: [NSLocalizedDescriptionKey: "Sign-in failed. Check your server URL, username, and password."])
+        }
+
+        let auth = try JSONDecoder().decode(AuthResponse.self, from: data)
+        self.userId = auth.User.Id
+        self.username = auth.User.Name
+        self.accessToken = auth.AccessToken
+        self.isAuthenticated = true
+
+        KeychainHelper.save(base, account: "serverURL")
+        KeychainHelper.save(auth.User.Id, account: "userId")
+        KeychainHelper.save(auth.AccessToken, account: "accessToken")
+        KeychainHelper.save(auth.User.Name, account: "username")
+    }
+
+    func loadBoard() async {
+        guard isAuthenticated else { return }
+        isLoadingBoard = true
+        lastError = nil
+        defer { isLoadingBoard = false }
+
+        do {
+            async let libsTask = fetchLibraries()
+            async let resumeTask = fetchResumeItems()
+            let (libs, resume) = try await (libsTask, resumeTask)
+
+            self.libraries = libs.filter { ["movies", "tvshows", "boxsets", nil].contains($0.CollectionType) }
+            self.resumeItems = resume
+
+            var latestMap: [String: [MediaItem]] = [:]
+            for lib in self.libraries.prefix(5) {
+                if let items = try? await fetchLatestItems(parentId: lib.Id, limit: 16), !items.isEmpty {
+                    latestMap[lib.Id] = items
+                }
+            }
+            self.latestByLibrary = latestMap
+
+            if let firstResume = resume.first {
+                self.featuredItem = firstResume
+            } else if let firstLib = self.libraries.first, let firstLatest = latestMap[firstLib.Id]?.first {
+                self.featuredItem = firstLatest
+            }
+        } catch {
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func fetchLibraries() async throws -> [LibraryView] {
+        let request = try makeRequest(path: "/Users/\(userId)/Views")
+        let (data, _) = try await session.data(for: request)
+        return try JSONDecoder().decode(LibraryViewsResponse.self, from: data).Items
+    }
+
+    func fetchResumeItems(limit: Int = 12) async throws -> [MediaItem] {
+        let request = try makeRequest(
+            path: "/Users/\(userId)/Items/Resume",
+            queryItems: [
+                URLQueryItem(name: "Limit", value: "\(limit)"),
+                URLQueryItem(name: "Recursive", value: "true"),
+                URLQueryItem(name: "Fields", value: "Overview,Genres,PrimaryImageAspectRatio,MediaSources"),
+                URLQueryItem(name: "MediaTypes", value: "Video")
+            ]
+        )
+        let (data, _) = try await session.data(for: request)
+        return try JSONDecoder().decode(ItemsResponse.self, from: data).Items
+    }
+
+    func fetchLatestItems(parentId: String, limit: Int = 16) async throws -> [MediaItem] {
+        let request = try makeRequest(
+            path: "/Users/\(userId)/Items/Latest",
+            queryItems: [
+                URLQueryItem(name: "ParentId", value: parentId),
+                URLQueryItem(name: "Limit", value: "\(limit)"),
+                URLQueryItem(name: "Fields", value: "Overview,Genres,PrimaryImageAspectRatio,MediaSources")
+            ]
+        )
+        let (data, _) = try await session.data(for: request)
+        return try JSONDecoder().decode([MediaItem].self, from: data)
+    }
+
+    func fetchCatalog(mediaType: DiscoverMediaType, sort: DiscoverSort, limit: Int = 60) async throws -> [MediaItem] {
+        let request = try makeRequest(
+            path: "/Users/\(userId)/Items",
+            queryItems: [
+                URLQueryItem(name: "IncludeItemTypes", value: mediaType.rawValue),
+                URLQueryItem(name: "Recursive", value: "true"),
+                URLQueryItem(name: "SortBy", value: sort.rawValue),
+                URLQueryItem(name: "SortOrder", value: sort.sortOrder),
+                URLQueryItem(name: "Limit", value: "\(limit)"),
+                URLQueryItem(name: "Fields", value: "Overview,Genres,PrimaryImageAspectRatio,MediaSources")
+            ]
+        )
+        let (data, _) = try await session.data(for: request)
+        return try JSONDecoder().decode(ItemsResponse.self, from: data).Items
+    }
+
+    func fetchFavorites() async throws -> [MediaItem] {
+        let request = try makeRequest(
+            path: "/Users/\(userId)/Items",
+            queryItems: [
+                URLQueryItem(name: "Filters", value: "IsFavorite"),
+                URLQueryItem(name: "Recursive", value: "true"),
+                URLQueryItem(name: "IncludeItemTypes", value: "Movie,Series,Episode"),
+                URLQueryItem(name: "Fields", value: "Overview,Genres,PrimaryImageAspectRatio,MediaSources")
+            ]
+        )
+        let (data, _) = try await session.data(for: request)
+        return try JSONDecoder().decode(ItemsResponse.self, from: data).Items
+    }
+
+    func fetchLibraryItems(parentId: String, limit: Int = 80) async throws -> [MediaItem] {
+        let request = try makeRequest(
+            path: "/Users/\(userId)/Items",
+            queryItems: [
+                URLQueryItem(name: "ParentId", value: parentId),
+                URLQueryItem(name: "Recursive", value: "true"),
+                URLQueryItem(name: "IncludeItemTypes", value: "Movie,Series"),
+                URLQueryItem(name: "SortBy", value: "SortName"),
+                URLQueryItem(name: "SortOrder", value: "Ascending"),
+                URLQueryItem(name: "Limit", value: "\(limit)"),
+                URLQueryItem(name: "Fields", value: "Overview,Genres,PrimaryImageAspectRatio,MediaSources")
+            ]
+        )
+        let (data, _) = try await session.data(for: request)
+        return try JSONDecoder().decode(ItemsResponse.self, from: data).Items
+    }
+
+    func fetchItemDetails(itemId: String) async throws -> MediaItem {
+        let request = try makeRequest(
+            path: "/Users/\(userId)/Items/\(itemId)",
+            queryItems: [
+                URLQueryItem(name: "Fields", value: "Overview,Genres,People,MediaSources,PrimaryImageAspectRatio")
+            ]
+        )
+        let (data, _) = try await session.data(for: request)
+        return try JSONDecoder().decode(MediaItem.self, from: data)
+    }
+
+    func fetchSeasons(seriesId: String) async throws -> [MediaItem] {
+        let request = try makeRequest(
+            path: "/Shows/\(seriesId)/Seasons",
+            queryItems: [URLQueryItem(name: "UserId", value: userId)]
+        )
+        let (data, _) = try await session.data(for: request)
+        return try JSONDecoder().decode(ItemsResponse.self, from: data).Items
+    }
+
+    func fetchEpisodes(seriesId: String, seasonId: String) async throws -> [MediaItem] {
+        let request = try makeRequest(
+            path: "/Shows/\(seriesId)/Episodes",
+            queryItems: [
+                URLQueryItem(name: "UserId", value: userId),
+                URLQueryItem(name: "SeasonId", value: seasonId),
+                URLQueryItem(name: "Fields", value: "Overview,MediaSources")
+            ]
+        )
+        let (data, _) = try await session.data(for: request)
+        return try JSONDecoder().decode(ItemsResponse.self, from: data).Items
+    }
+
+    func search(query: String) async throws -> [MediaItem] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let request = try makeRequest(
+            path: "/Users/\(userId)/Items",
+            queryItems: [
+                URLQueryItem(name: "SearchTerm", value: trimmed),
+                URLQueryItem(name: "Recursive", value: "true"),
+                URLQueryItem(name: "IncludeItemTypes", value: "Movie,Series,Episode"),
+                URLQueryItem(name: "Limit", value: "40"),
+                URLQueryItem(name: "Fields", value: "Overview,Genres,MediaSources")
+            ]
+        )
+        let (data, _) = try await session.data(for: request)
+        return try JSONDecoder().decode(ItemsResponse.self, from: data).Items
+    }
+
+    func toggleFavorite(itemId: String, currentlyFavorite: Bool) async throws {
+        let method = currentlyFavorite ? "DELETE" : "POST"
+        let request = try makeRequest(path: "/Users/\(userId)/FavoriteItems/\(itemId)", method: method)
+        _ = try await session.data(for: request)
+    }
+
+    func reportProgress(itemId: String, positionSeconds: Double, isPaused: Bool, stopped: Bool = false) async {
+        let ticks = Int64(max(0, positionSeconds) * 10_000_000)
+        let path = stopped ? "/Sessions/Playing/Stopped" : "/Sessions/Playing/Progress"
+        guard var request = try? makeRequest(path: path, method: "POST") else { return }
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let payload = PlaybackProgressPayload(
+            ItemId: itemId,
+            PositionTicks: ticks,
+            IsPaused: isPaused,
+            PlayMethod: "DirectStream"
+        )
+        request.httpBody = try? JSONEncoder().encode(payload)
+        _ = try? await session.data(for: request)
+    }
+
+    // MARK: - Image & Stream URLs
+
+    func primaryImageURL(for item: MediaItem, maxWidth: Int = 500) -> URL? {
+        let targetId = item.isEpisode ? (item.SeriesId ?? item.Id) : item.Id
+        return URL(string: "\(serverURLString)/Items/\(targetId)/Images/Primary?fillWidth=\(maxWidth)&quality=90&api_key=\(accessToken)")
+    }
+
+    func episodeThumbURL(for item: MediaItem, maxWidth: Int = 640) -> URL? {
+        return URL(string: "\(serverURLString)/Items/\(item.Id)/Images/Primary?fillWidth=\(maxWidth)&quality=90&api_key=\(accessToken)")
+    }
+
+    func backdropImageURL(for item: MediaItem, maxWidth: Int = 1400) -> URL? {
+        let targetId = (item.BackdropImageTags?.isEmpty == false) ? item.Id : (item.SeriesId ?? item.Id)
+        return URL(string: "\(serverURLString)/Items/\(targetId)/Images/Backdrop/0?maxWidth=\(maxWidth)&quality=85&api_key=\(accessToken)")
+    }
+
+    func streamURL(for item: MediaItem, mediaSourceId: String? = nil, preferHLS: Bool = true) -> URL? {
+        let sourceId = mediaSourceId ?? item.MediaSources?.first?.Id ?? item.Id
+        if preferHLS {
+            return URL(string: "\(serverURLString)/Videos/\(item.Id)/master.m3u8?MediaSourceId=\(sourceId)&DeviceId=\(deviceId)&api_key=\(accessToken)&VideoCodec=hevc,h264&AudioCodec=aac,ac3,eac3&MaxStreamingBitrate=40000000&TranscodingMaxAudioChannels=6&SegmentContainer=mp4")
+        } else {
+            return URL(string: "\(serverURLString)/Videos/\(item.Id)/stream?static=true&MediaSourceId=\(sourceId)&DeviceId=\(deviceId)&api_key=\(accessToken)")
+        }
+    }
+}
