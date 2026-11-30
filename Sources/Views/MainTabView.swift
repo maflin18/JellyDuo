@@ -1,30 +1,35 @@
 import SwiftUI
 
 enum AppTab: Hashable {
-    case board
-    case discover
-    case library
+    case home
+    case favorites
+    case homeVideos
+    case collections
     case search
 }
 
-/// Standard SwiftUI TabView with `.sidebarAdaptable` so iPhone Duo automatically
-/// places navigation on the vertical axis when unfolded and collapses cleanly on
-/// the outer display—without overriding Apple's default bar placement.
+/// Mirrors the custom Jellyfin web navigation (Home, Favorites, Home Videos, Collections, Search)
+/// using native SwiftUI `TabView(.sidebarAdaptable)` so iPhone Duo automatically adapts it into
+/// the vertical Liquid Glass navigation bar when unfolded.
 struct MainTabView: View {
-    @State private var selectedTab: AppTab = .board
+    @State private var selectedTab: AppTab = .home
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            Tab("Board", systemImage: "square.grid.2x2.fill", value: AppTab.board) {
+            Tab("Home", systemImage: "house.fill", value: AppTab.home) {
                 BoardView()
             }
 
-            Tab("Discover", systemImage: "safari.fill", value: AppTab.discover) {
-                DiscoverView()
+            Tab("Favorites", systemImage: "heart.fill", value: AppTab.favorites) {
+                FavoritesTabView()
             }
 
-            Tab("Library", systemImage: "books.vertical.fill", value: AppTab.library) {
-                LibraryViewScreen()
+            Tab("Home Videos", systemImage: "photo.on.rectangle.angled", value: AppTab.homeVideos) {
+                HomeVideosTabView()
+            }
+
+            Tab("Collections", systemImage: "rectangle.stack.fill", value: AppTab.collections) {
+                CollectionsTabView()
             }
 
             Tab("Search", systemImage: "magnifyingglass", value: AppTab.search, role: .search) {

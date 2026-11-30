@@ -1,166 +1,88 @@
 import SwiftUI
 
-/// Nuvio-inspired crisp poster card.
-/// Keeps content surfaces clean and sharp—Liquid Glass stays on the control/navigation layer.
-struct PosterCard: View {
+/// Clean 16:9 landscape card modeled directly after the user's custom Jellyfin web layout:
+/// crisp thumbnail, subtle top-right type badge (folder / photo / collection), optional
+/// video duration & progress bar, and clean left-aligned title below.
+struct LandscapeMediaCard: View {
     @Environment(JellyfinClient.self) private var client
     let item: MediaItem
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            ZStack(alignment: .topTrailing) {
-                AsyncImage(url: client.primaryImageURL(for: item)) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFill()
-                    case .failure:
-                        placeholder
-                    default:
-                        placeholder.opacity(0.55)
-                    }
-                }
-                .aspectRatio(item.isVideo ? 16 / 10 : 2 / 3, contentMode: .fill)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(.white.opacity(0.09), lineWidth: 0.75)
-                )
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack {
+                Color.white.opacity(0.06)
 
-                if let rating = item.CommunityRating, rating > 0 {
-                    HStack(spacing: 3) {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.yellow)
-                        Text(String(format: "%.1f", rating))
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white)
-                    }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(.black.opacity(0.75), in: Capsule())
-                    .padding(6)
-                }
-            }
-
-            Text(item.Name)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-
-            HStack(spacing: 6) {
-                if let year = item.ProductionYear {
-                    Text(String(year))
-                }
-                if let runtime = item.formattedRuntime {
-                    Text(runtime)
-                }
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-        }
-    }
-
-    private var placeholder: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color.white.opacity(0.09), Color.white.opacity(0.03)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            Image(systemName: item.isSeries ? "tv" : "film")
-                .font(.title2)
-                .foregroundStyle(.secondary)
-        }
-    }
-}
-
-struct ContinueWatchingCard: View {
-    @Environment(JellyfinClient.self) private var client
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    let item: MediaItem
-
-    private var cardWidth: CGFloat {
-        horizontalSizeClass == .regular ? 280 : 232
-    }
-
-    private var cardHeight: CGFloat {
-        cardWidth * 9 / 16
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            ZStack(alignment: .bottomLeading) {
                 AsyncImage(url: client.landscapeImageURL(for: item, maxWidth: 800)) { phase in
                     switch phase {
                     case .success(let image):
                         image
                             .resizable()
                             .scaledToFill()
+                    case .failure:
+                        placeholderIcon
                     default:
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.1), Color.white.opacity(0.04)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        .overlay(
-                            Image(systemName: "play.rectangle.fill")
-                                .font(.title2)
-                                .foregroundStyle(.secondary)
-                        )
+                        placeholderIcon.opacity(0.45)
                     }
                 }
-                .frame(width: cardWidth, height: cardHeight)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    LinearGradient(
-                        colors: [.clear, .black.opacity(0.82)],
-                        startPoint: .center,
-                        endPoint: .bottom
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(.white.opacity(0.09), lineWidth: 0.75)
-                )
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        if let code = item.episodeCode {
-                            Text(code)
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.white.opacity(0.9))
-                        }
-                        Spacer()
-                        if let remaining = item.remainingFormatted {
-                            Text(remaining)
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.white.opacity(0.8))
-                        }
-                    }
-
+            }
+            .aspectRatio(16 / 9, contentMode: .fill)
+            .clipped()
+            .overlay(alignment: .topTrailing) {
+                if let badgeIcon = topRightBadgeIcon {
+                    Image(systemName: badgeIcon)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 26, height: 26)
+                        .background(.black.opacity(0.62), in: Circle())
+                        .padding(8)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if !item.isFolderItem, !item.isPhoto, let duration = item.formattedDuration {
+                    Text(duration)
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .padding(8)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if item.progressFraction > 0 {
                     ProgressView(value: item.progressFraction)
                         .tint(Color(red: 0.56, green: 0.44, blue: 0.98))
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 6)
                 }
-                .padding(10)
             }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(.white.opacity(0.08), lineWidth: 0.75)
+            )
 
-            Text(item.SeriesName ?? item.Name)
-                .font(.subheadline.weight(.semibold))
+            Text(item.Name)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
                 .lineLimit(1)
-
-            if item.isEpisode {
-                Text(item.Name)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
         }
-        .frame(width: cardWidth)
+    }
+
+    private var topRightBadgeIcon: String? {
+        if item.isCollection { return "rectangle.stack.fill" }
+        if item.isFolderItem { return "folder.fill" }
+        if item.isPhoto { return "photo.fill" }
+        if item.UserData?.IsFavorite == true { return "heart.fill" }
+        return nil
+    }
+
+    private var placeholderIcon: some View {
+        Image(systemName: item.isFolderItem ? "folder.fill" : (item.isPhoto ? "photo" : "play.rectangle.fill"))
+            .font(.title2)
+            .foregroundStyle(.secondary)
     }
 }
+
+/// Kept as an alias so any grid/detail references stay clean.
+typealias PosterCard = LandscapeMediaCard

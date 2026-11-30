@@ -14,6 +14,7 @@ struct AuthResponse: Decodable {
 struct JellyfinUser: Decodable, Sendable {
     let Id: String
     let Name: String
+    let PrimaryImageTag: String?
 }
 
 struct ItemsResponse: Decodable, Sendable {
@@ -21,12 +22,43 @@ struct ItemsResponse: Decodable, Sendable {
     let TotalRecordCount: Int?
 }
 
+/// Models responses from the Jellyfin Home Screen Sections plugin (`GET /HomeScreen/Sections`).
+struct HomeSectionsResponse: Decodable, Sendable {
+    let Items: [HomeSectionInfo]
+}
+
+struct HomeSectionInfo: Decodable, Identifiable, Hashable, Sendable {
+    let Section: String
+    let DisplayText: String?
+    let AdditionalData: String?
+    let Limit: Int?
+    let Route: String?
+    let ViewMode: String?
+
+    var id: String { "\(Section)::\(DisplayText ?? "")::\(AdditionalData ?? "")" }
+    var title: String {
+        if let text = DisplayText, !text.isEmpty { return text }
+        return Section
+    }
+}
+
+struct ResolvedHomeSection: Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let sectionType: String
+    let route: String?
+    let items: [MediaItem]
+}
+
 struct MediaItem: Decodable, Identifiable, Hashable, Sendable {
     let Id: String
     let Name: String
     let `Type`: String
+    let IsFolder: Bool?
     let Overview: String?
     let ProductionYear: Int?
+    let PremiereDate: String?
+    let DateCreated: String?
     let CommunityRating: Double?
     let OfficialRating: String?
     let RunTimeTicks: Int64?
@@ -36,6 +68,7 @@ struct MediaItem: Decodable, Identifiable, Hashable, Sendable {
     let SeasonName: String?
     let IndexNumber: Int?
     let ParentIndexNumber: Int?
+    let ChildCount: Int?
     let ImageTags: [String: String]?
     let BackdropImageTags: [String]?
     let ParentBackdropImageTags: [String]?
@@ -46,6 +79,13 @@ struct MediaItem: Decodable, Identifiable, Hashable, Sendable {
 
     var id: String { Id }
 
+    var isFolderItem: Bool {
+        if IsFolder == true { return true }
+        return ["Folder", "CollectionFolder", "UserView", "BoxSet", "PhotoAlbum", "AggregateFolder"].contains(`Type`)
+    }
+
+    var isCollection: Bool { `Type` == "BoxSet" }
+    var isPhoto: Bool { `Type` == "Photo" }
     var isSeries: Bool { `Type` == "Series" }
     var isEpisode: Bool { `Type` == "Episode" }
     var isMovie: Bool { `Type` == "Movie" }
@@ -55,28 +95,30 @@ struct MediaItem: Decodable, Identifiable, Hashable, Sendable {
     var hasThumbImage: Bool { ImageTags?["Thumb"] != nil }
     var hasBackdropImage: Bool { (BackdropImageTags?.isEmpty == false) || (ParentBackdropImageTags?.isEmpty == false) }
 
-    var runtimeMinutes: Int? {
+    var runtimeSeconds: Int? {
         guard let ticks = RunTimeTicks, ticks > 0 else { return nil }
-        return Int(ticks / 600_000_000)
+        return Int(ticks / 10_000_000)
+    }
+
+    var formattedDuration: String? {
+        guard let totalSec = runtimeSeconds, totalSec > 0 else { return nil }
+        let hours = totalSec / 3600
+        let mins = (totalSec % 3600) / 60
+        let secs = totalSec % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, mins, secs)
+        }
+        return String(format: "%d:%02d", mins, secs)
     }
 
     var formattedRuntime: String? {
-        guard let mins = runtimeMinutes else { return nil }
+        guard let totalSec = runtimeSeconds, totalSec > 0 else { return nil }
+        let mins = totalSec / 60
         let hours = mins / 60
         let rem = mins % 60
-        if hours > 0 {
-            return "\(hours)h \(rem)m"
-        }
-        return "\(mins)m"
-    }
-
-    var remainingFormatted: String? {
-        guard let total = RunTimeTicks, let pos = UserData?.PlaybackPositionTicks, total > pos, pos > 0 else { return nil }
-        let remMins = max(1, Int((total - pos) / 600_000_000))
-        if remMins >= 60 {
-            return "\(remMins / 60)h \(remMins % 60)m left"
-        }
-        return "\(remMins)m left"
+        if hours > 0 { return "\(hours)h \(rem)m" }
+        if mins > 0 { return "\(mins)m" }
+        return "\(totalSec)s"
     }
 
     var progressFraction: Double {
@@ -166,40 +208,31 @@ struct QuickConnectAuthRequest: Encodable {
     let Secret: String
 }
 
-enum DiscoverMediaType: String, CaseIterable, Identifiable {
-    case all = "Movie,Series,Video"
-    case movie = "Movie"
-    case series = "Series"
-    case video = "Video"
+enum FolderSortOrder: String, CaseIterable, Identifiable {
+    case nameAsc = "SortName_Asc"
+    case nameDesc = "SortName_Desc"
+    case dateDesc = "DateCreated_Desc"
+    case premiereDesc = "PremiereDate_Desc"
 
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .all: return "All"
-        case .movie: return "Movies"
-        case .series: return "Series"
-        case .video: return "Videos"
+        case .nameAsc: return "Name (A–Z)"
+        case .nameDesc: return "Name (Z–A)"
+        case .dateDesc: return "Newest Added"
+        case .premiereDesc: return "Date Recorded"
         }
     }
-}
 
-enum DiscoverSort: String, CaseIterable, Identifiable {
-    case dateCreated = "DateCreated"
-    case communityRating = "CommunityRating"
-    case premiereDate = "PremiereDate"
-    case sortName = "SortName"
-
-    var id: String { rawValue }
-    var title: String {
+    var sortBy: String {
         switch self {
-        case .dateCreated: return "Recently Added"
-        case .communityRating: return "Top Rated"
-        case .premiereDate: return "Release Date"
-        case .sortName: return "A–Z"
+        case .nameAsc, .nameDesc: return "IsFolder,SortName"
+        case .dateDesc: return "IsFolder,DateCreated"
+        case .premiereDesc: return "IsFolder,PremiereDate,SortName"
         }
     }
 
     var sortOrder: String {
-        self == .sortName ? "Ascending" : "Descending"
+        self == .nameAsc ? "Ascending" : "Descending"
     }
 }

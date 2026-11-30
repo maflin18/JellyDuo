@@ -7,10 +7,11 @@ struct SearchView: View {
     @State private var query = ""
     @State private var results: [MediaItem] = []
     @State private var isSearching = false
+    @State private var viewingPhoto: MediaItem?
 
     private var columns: [GridItem] {
-        let minWidth: CGFloat = horizontalSizeClass == .regular ? 145 : 108
-        return [GridItem(.adaptive(minimum: minWidth, maximum: 190), spacing: 14)]
+        let minWidth: CGFloat = horizontalSizeClass == .regular ? 220 : 158
+        return [GridItem(.adaptive(minimum: minWidth, maximum: 320), spacing: 16)]
     }
 
     var body: some View {
@@ -18,9 +19,9 @@ struct SearchView: View {
             ScrollView {
                 if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ContentUnavailableView(
-                        "Search Jellyfin",
+                        "Search Videos & Folders",
                         systemImage: "magnifyingglass",
-                        description: Text("Find movies, series, and episodes on your server.")
+                        description: Text("Find months, years, home videos, and collections.")
                     )
                     .padding(.top, 80)
                 } else if isSearching && results.isEmpty {
@@ -30,22 +31,30 @@ struct SearchView: View {
                     ContentUnavailableView.search(text: query)
                         .padding(.top, 80)
                 } else {
-                    LazyVGrid(columns: columns, spacing: 18) {
+                    LazyVGrid(columns: columns, spacing: 20) {
                         ForEach(results) { item in
-                            NavigationLink(value: item) {
-                                PosterCard(item: item)
+                            if item.isPhoto {
+                                Button { viewingPhoto = item } label: { LandscapeMediaCard(item: item) }
+                                    .buttonStyle(.plain)
+                            } else {
+                                NavigationLink(value: item) { LandscapeMediaCard(item: item) }
+                                    .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
-                    .padding()
+                    .padding(.horizontal, horizontalSizeClass == .regular ? 24 : 16)
+                    .padding(.vertical, 14)
                 }
             }
-            .background(Color(red: 0.05, green: 0.05, blue: 0.08).ignoresSafeArea())
+            .background(Color(red: 0.05, green: 0.05, blue: 0.06).ignoresSafeArea())
             .navigationTitle("Search")
-            .searchable(text: $query, prompt: "Movies, shows, episodes...")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "Months, videos, collections...")
             .navigationDestination(for: MediaItem.self) { item in
-                ItemDetailView(item: item)
+                if item.isFolderItem { FolderBrowserView(folder: item) } else { ItemDetailView(item: item) }
+            }
+            .fullScreenCover(item: $viewingPhoto) { photo in
+                PhotoViewerView(item: photo)
             }
             .task(id: query) {
                 let q = query.trimmingCharacters(in: .whitespacesAndNewlines)

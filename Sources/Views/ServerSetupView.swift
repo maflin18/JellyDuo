@@ -122,7 +122,7 @@ struct ServerSetupView: View {
                 .padding(.horizontal, 24)
                 .frame(maxWidth: .infinity)
             }
-            .background(Color(red: 0.05, green: 0.05, blue: 0.08).ignoresSafeArea())
+            .background(Color(red: 0.05, green: 0.05, blue: 0.06).ignoresSafeArea())
             .onDisappear {
                 quickConnectTask?.cancel()
             }
@@ -137,7 +137,7 @@ struct ServerSetupView: View {
         defer { isConnecting = false }
         do {
             try await client.authenticate(serverURL: serverURL, username: username, password: password)
-            await client.loadBoard()
+            await client.loadHome()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -155,7 +155,7 @@ struct ServerSetupView: View {
                     guard !Task.isCancelled else { return }
                     if try await client.checkQuickConnect(secret: result.Secret) {
                         quickConnectCode = nil
-                        await client.loadBoard()
+                        await client.loadHome()
                         return
                     }
                 }
