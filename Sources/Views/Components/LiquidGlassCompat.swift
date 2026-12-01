@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Wraps iOS 26/27 Liquid Glass and iPhone Duo background extension modifiers
+/// Wraps iOS 26/27 Liquid Glass and iPhone Duo adaptive bar modifiers
 /// so they remain strictly on the floating control layer while compiling cleanly
-/// across Xcode 26 and Xcode 27 SDKs.
+/// across Xcode 26 and Xcode 27.1+ SDKs.
 extension View {
     @ViewBuilder
     func duoBackgroundExtension() -> some View {
@@ -36,6 +36,40 @@ extension View {
             }
         } else {
             self.background(.ultraThinMaterial, in: Capsule())
+        }
+    }
+
+    @ViewBuilder
+    func liquidGlassTintedCapsule(_ tint: Color, interactive: Bool = true) -> some View {
+        if #available(iOS 26.0, *) {
+            if interactive {
+                self.glassEffect(.regular.tint(tint).interactive(), in: .capsule)
+            } else {
+                self.glassEffect(.regular.tint(tint), in: .capsule)
+            }
+        } else {
+            self.background(tint, in: Capsule())
+        }
+    }
+
+    /// Keeps navigation tabs accessible in iPhone Duo's vertical bar before toolbar actions overflow.
+    @ViewBuilder
+    func duoPreferTabBarCompression() -> some View {
+        if #available(iOS 27.1, *) {
+            self.toolbarVerticalCompressionBehavior(.prefersTabBar)
+        } else {
+            self
+        }
+    }
+
+    /// Opts full-screen media viewers (video player, photo viewer) out of the vertical bar
+    /// so playback and photography use the entire display width.
+    @ViewBuilder
+    func duoDisableVerticalToolbar() -> some View {
+        if #available(iOS 27.1, *) {
+            self.toolbarVerticalBehavior(.disabled)
+        } else {
+            self
         }
     }
 }

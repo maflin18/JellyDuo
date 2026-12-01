@@ -10,7 +10,8 @@ enum AppTab: Hashable {
 
 /// Mirrors the custom Jellyfin web navigation (Home, Favorites, Home Videos, Collections, Search)
 /// using native SwiftUI `TabView(.sidebarAdaptable)` so iPhone Duo automatically adapts it into
-/// the vertical Liquid Glass navigation bar when unfolded.
+/// the vertical Liquid Glass navigation bar on the outer display and inner landscape, and the
+/// floating horizontal bar on inner portrait.
 struct MainTabView: View {
     @State private var selectedTab: AppTab = .home
 
@@ -37,5 +38,6 @@ struct MainTabView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        .duoPreferTabBarCompression()
     }
 }

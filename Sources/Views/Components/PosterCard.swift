@@ -1,70 +1,104 @@
 import SwiftUI
 
-/// Clean 16:9 landscape card modeled after the custom Jellyfin web layout.
+/// Clean 16:9 landscape card tuned for iPhone Duo's outer and inner displays.
+/// Strictly locks its aspect ratio inside `.aspectRatio(16 / 9, contentMode: .fit)` + `.overlay`
+/// so vertical photos and non-16:9 thumbnails can never distort surrounding grids or carousels.
 struct LandscapeMediaCard: View {
     @Environment(JellyfinClient.self) private var client
     let item: MediaItem
+    var showsTwoLineTitle: Bool = false
+
+    private var hasProgress: Bool {
+        item.progressFraction > 0.01 && !item.isFolderItem && !item.isPhoto
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ZStack {
-                Color.white.opacity(0.06)
-
-                AsyncImage(url: client.landscapeImageURL(for: item, maxWidth: 800)) { phase in
-                    switch phase {
-                    case .success(let image):
+        VStack(alignment: .leading, spacing: 6) {
+            DuoTheme.surface
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .overlay {
+                    CachedAsyncImage(url: client.landscapeImageURL(for: item, maxWidth: 800)) { image in
                         image
                             .resizable()
                             .scaledToFill()
-                    case .failure:
+                    } placeholder: {
                         placeholderIcon
-                    default:
-                        placeholderIcon.opacity(0.45)
                     }
                 }
-            }
-            .aspectRatio(16 / 9, contentMode: .fill)
-            .clipped()
-            .overlay(alignment: .topTrailing) {
-                if let badgeIcon = topRightBadgeIcon {
-                    Image(systemName: badgeIcon)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 26, height: 26)
-                        .background(.black.opacity(0.62), in: Circle())
-                        .padding(8)
+                .clipped()
+                .overlay(alignment: .bottom) {
+                    if hasProgress || (!item.isFolderItem && !item.isPhoto && item.formattedDuration != nil) {
+                        LinearGradient(
+                            colors: [.clear, .black.opacity(0.62)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 44)
+                        .allowsHitTesting(false)
+                    }
                 }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if !item.isFolderItem, !item.isPhoto, let duration = item.formattedDuration {
-                    Text(duration)
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .padding(8)
+                .overlay(alignment: .topTrailing) {
+                    if let badgeIcon = topRightBadgeIcon {
+                        Image(systemName: badgeIcon)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(isFavoriteHeartBadge ? Color.pink : Color.white)
+                            .frame(width: 26, height: 26)
+                            .background(.black.opacity(0.60), in: Circle())
+                            .padding(7)
+                    }
                 }
-            }
-            .overlay(alignment: .bottom) {
-                if item.progressFraction > 0 {
-                    ProgressView(value: item.progressFraction)
-                        .tint(Color(red: 0.56, green: 0.44, blue: 0.98))
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 6)
+                .overlay(alignment: .bottomTrailing) {
+                    if !item.isFolderItem, !item.isPhoto, let duration = item.formattedDuration {
+                        Text(duration)
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(.black.opacity(0.74), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .padding(.trailing, 7)
+                            .padding(.bottom, hasProgress ? 11 : 7)
+                    }
                 }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(.white.opacity(0.08), lineWidth: 0.75)
-            )
+                .overlay(alignment: .bottom) {
+                    if hasProgress {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Rectangle()
+                                    .fill(.white.opacity(0.26))
+                                Rectangle()
+                                    .fill(DuoTheme.accent)
+                                    .frame(width: geo.size.width * item.progressFraction)
+                            }
+                        }
+                        .frame(height: 3.5)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(DuoTheme.border, lineWidth: 0.75)
+                )
 
-            Text(item.Name)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.Name)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(showsTwoLineTitle ? 2 : 1)
+                    .multilineTextAlignment(.leading)
+
+                if let subtitle = item.cardSubtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
         }
+        .contentShape(Rectangle())
+    }
+
+    private var isFavoriteHeartBadge: Bool {
+        !item.isCollection && !item.isFolderItem && !item.isPhoto && item.UserData?.IsFavorite == true
     }
 
     private var topRightBadgeIcon: String? {
@@ -78,7 +112,7 @@ struct LandscapeMediaCard: View {
     private var placeholderIcon: some View {
         Image(systemName: item.isFolderItem ? "folder.fill" : (item.isPhoto ? "photo" : "play.rectangle.fill"))
             .font(.title2)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.secondary.opacity(0.65))
     }
 }
 
@@ -90,6 +124,7 @@ struct MediaItemTile: View {
     @Environment(JellyfinClient.self) private var client
 
     let item: MediaItem
+    var showsTwoLineTitle: Bool = false
     let onPlay: (MediaItem) -> Void
     let onViewPhoto: (MediaItem) -> Void
     let onShowDetails: (MediaItem) -> Void
@@ -99,21 +134,21 @@ struct MediaItemTile: View {
         Group {
             if item.isFolderItem || item.isSeries {
                 NavigationLink(value: item) {
-                    LandscapeMediaCard(item: item)
+                    LandscapeMediaCard(item: item, showsTwoLineTitle: showsTwoLineTitle)
                 }
                 .buttonStyle(.plain)
             } else if item.isPhoto {
                 Button {
                     onViewPhoto(item)
                 } label: {
-                    LandscapeMediaCard(item: item)
+                    LandscapeMediaCard(item: item, showsTwoLineTitle: showsTwoLineTitle)
                 }
                 .buttonStyle(.plain)
             } else {
                 Button {
                     onPlay(item)
                 } label: {
-                    LandscapeMediaCard(item: item)
+                    LandscapeMediaCard(item: item, showsTwoLineTitle: showsTwoLineTitle)
                 }
                 .buttonStyle(.plain)
             }

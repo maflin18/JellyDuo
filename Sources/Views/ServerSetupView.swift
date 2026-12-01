@@ -13,45 +13,86 @@ struct ServerSetupView: View {
     @State private var quickConnectCode: String?
     @State private var quickConnectTask: Task<Void, Never>?
 
+    @FocusState private var focusedField: Field?
+
+    private enum Field {
+        case serverURL
+        case username
+        case password
+    }
+
+    private var canConnect: Bool {
+        let trimmedURL = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !isConnecting && trimmedURL.count > 8 && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 26) {
-                    VStack(spacing: 10) {
+                VStack(spacing: horizontalSizeClass == .regular ? 26 : 20) {
+                    VStack(spacing: 8) {
                         Image(systemName: "play.tv.fill")
-                            .font(.system(size: 52))
+                            .font(.system(size: horizontalSizeClass == .regular ? 56 : 46))
                             .foregroundStyle(
                                 LinearGradient(
-                                    colors: [Color(red: 0.56, green: 0.44, blue: 0.98), Color(red: 0.25, green: 0.72, blue: 1.0)],
+                                    colors: [DuoTheme.accent, DuoTheme.accentSecondary],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
                                 )
                             )
                         Text("JellyDuo")
-                            .font(.largeTitle.bold())
+                            .font(horizontalSizeClass == .regular ? .largeTitle.bold() : .title.bold())
                         Text("Connect to your Jellyfin server")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
-                    .padding(.top, 28)
+                    .padding(.top, horizontalSizeClass == .regular ? 36 : 16)
 
-                    VStack(spacing: 14) {
+                    VStack(spacing: 12) {
                         TextField("Server URL (e.g. https://videos.example.com)", text: $serverURL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .keyboardType(.URL)
+                            .textContentType(.URL)
+                            .submitLabel(.next)
+                            .focused($focusedField, equals: .serverURL)
+                            .onSubmit { focusedField = .username }
                             .padding(14)
-                            .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(DuoTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(focusedField == .serverURL ? DuoTheme.accent.opacity(0.6) : DuoTheme.border, lineWidth: 1)
+                            )
 
                         TextField("Username", text: $username)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
+                            .textContentType(.username)
+                            .submitLabel(.next)
+                            .focused($focusedField, equals: .username)
+                            .onSubmit { focusedField = .password }
                             .padding(14)
-                            .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(DuoTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(focusedField == .username ? DuoTheme.accent.opacity(0.6) : DuoTheme.border, lineWidth: 1)
+                            )
 
                         SecureField("Password", text: $password)
+                            .textContentType(.password)
+                            .submitLabel(.go)
+                            .focused($focusedField, equals: .password)
+                            .onSubmit {
+                                if canConnect {
+                                    Task { await connect() }
+                                }
+                            }
                             .padding(14)
-                            .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(DuoTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(focusedField == .password ? DuoTheme.accent.opacity(0.6) : DuoTheme.border, lineWidth: 1)
+                            )
                     }
 
                     if let quickConnectCode {
@@ -69,7 +110,7 @@ struct ServerSetupView: View {
                         }
                         .padding(16)
                         .frame(maxWidth: .infinity)
-                        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(DuoTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
 
                     if let errorMessage {
@@ -82,6 +123,7 @@ struct ServerSetupView: View {
                     LiquidGlassGroup(spacing: 12) {
                         VStack(spacing: 12) {
                             Button {
+                                focusedField = nil
                                 Task { await connect() }
                             } label: {
                                 HStack {
@@ -94,14 +136,19 @@ struct ServerSetupView: View {
                                             .fontWeight(.semibold)
                                     }
                                 }
+                                .foregroundStyle(canConnect ? .white : .secondary)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 14)
                             }
                             .buttonStyle(.plain)
-                            .liquidGlassCapsule(interactive: true)
-                            .disabled(isConnecting || serverURL.isEmpty || username.isEmpty)
+                            .liquidGlassTintedCapsule(
+                                canConnect ? DuoTheme.accent.opacity(0.85) : Color.white.opacity(0.08),
+                                interactive: true
+                            )
+                            .disabled(!canConnect)
 
                             Button {
+                                focusedField = nil
                                 startQuickConnect()
                             } label: {
                                 HStack {
@@ -114,15 +161,17 @@ struct ServerSetupView: View {
                             }
                             .buttonStyle(.plain)
                             .liquidGlassCapsule(interactive: true)
-                            .disabled(isConnecting || serverURL.isEmpty)
+                            .disabled(isConnecting || serverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                     }
                 }
-                .frame(maxWidth: horizontalSizeClass == .regular ? 480 : .infinity)
-                .padding(.horizontal, 24)
+                .frame(maxWidth: horizontalSizeClass == .regular ? 460 : .infinity)
+                .padding(.horizontal, horizontalSizeClass == .regular ? 24 : 18)
+                .padding(.bottom, 28)
                 .frame(maxWidth: .infinity)
             }
-            .background(Color(red: 0.05, green: 0.05, blue: 0.06).ignoresSafeArea())
+            .scrollDismissesKeyboard(.interactively)
+            .background(DuoTheme.background.ignoresSafeArea())
             .onDisappear {
                 quickConnectTask?.cancel()
             }

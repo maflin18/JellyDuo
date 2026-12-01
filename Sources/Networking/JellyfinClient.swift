@@ -76,7 +76,7 @@ final class JellyfinClient {
     }
 
     private func authHeader(includeToken: Bool = true) -> String {
-        var header = "MediaBrowser Client=\"JellyDuo\", Device=\"iPhone Duo\", DeviceId=\"\(deviceId)\", Version=\"3.0.0\""
+        var header = "MediaBrowser Client=\"JellyDuo\", Device=\"iPhone Duo\", DeviceId=\"\(deviceId)\", Version=\"3.3.0\""
         if includeToken && !accessToken.isEmpty {
             header += ", Token=\"\(accessToken)\""
         }
@@ -98,7 +98,7 @@ final class JellyfinClient {
         let headerValue = authHeader(includeToken: includeToken)
         request.setValue(headerValue, forHTTPHeaderField: "Authorization")
         request.setValue(headerValue, forHTTPHeaderField: "X-Emby-Authorization")
-        request.setValue("JellyDuo/3.0 (iPhone Duo)", forHTTPHeaderField: "User-Agent")
+        request.setValue("JellyDuo/3.3 (iPhone Duo)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         return request
     }
@@ -492,7 +492,7 @@ final class JellyfinClient {
         return [
             "Authorization": auth,
             "X-Emby-Authorization": auth,
-            "User-Agent": "JellyDuo/3.2 (iPhone Duo)"
+            "User-Agent": "JellyDuo/3.3 (iPhone Duo)"
         ]
     }
 

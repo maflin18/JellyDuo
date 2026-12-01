@@ -2,7 +2,6 @@ import SwiftUI
 
 struct SearchView: View {
     @Environment(JellyfinClient.self) private var client
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var query = ""
     @State private var results: [MediaItem] = []
@@ -10,11 +9,7 @@ struct SearchView: View {
     @State private var playingItem: MediaItem?
     @State private var viewingPhoto: MediaItem?
     @State private var detailItem: MediaItem?
-
-    private var columns: [GridItem] {
-        let minWidth: CGFloat = horizontalSizeClass == .regular ? 220 : 158
-        return [GridItem(.adaptive(minimum: minWidth, maximum: 320), spacing: 16)]
-    }
+    @State private var safeWidth: CGFloat = 382
 
     var body: some View {
         NavigationStack {
@@ -33,21 +28,21 @@ struct SearchView: View {
                     ContentUnavailableView.search(text: query)
                         .padding(.top, 80)
                 } else {
-                    LazyVGrid(columns: columns, spacing: 20) {
-                        ForEach(results) { item in
-                            MediaItemTile(
-                                item: item,
-                                onPlay: { playingItem = $0 },
-                                onViewPhoto: { viewingPhoto = $0 },
-                                onShowDetails: { detailItem = $0 }
-                            )
-                        }
+                    DuoAdaptiveGrid(items: results, safeWidth: safeWidth) { item in
+                        MediaItemTile(
+                            item: item,
+                            showsTwoLineTitle: true,
+                            onPlay: { playingItem = $0 },
+                            onViewPhoto: { viewingPhoto = $0 },
+                            onShowDetails: { detailItem = $0 }
+                        )
                     }
-                    .padding(.horizontal, horizontalSizeClass == .regular ? 24 : 16)
                     .padding(.vertical, 14)
                 }
             }
-            .background(Color(red: 0.05, green: 0.05, blue: 0.06).ignoresSafeArea())
+            .measureClearWidth($safeWidth)
+            .scrollDismissesKeyboard(.interactively)
+            .background(DuoTheme.background.ignoresSafeArea())
             .navigationTitle("Search")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "Months, videos, collections...")

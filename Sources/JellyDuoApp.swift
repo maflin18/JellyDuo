@@ -14,7 +14,7 @@ struct JellyDuoApp: App {
             RootView()
                 .environment(client)
                 .preferredColorScheme(.dark)
-                .tint(Color(red: 0.56, green: 0.44, blue: 0.98))
+                .tint(DuoTheme.accent)
         }
     }
 
